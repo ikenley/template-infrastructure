@@ -6,11 +6,14 @@ locals {
 
   acm_certificate_arn = var.create_acm_certificate ? module.acm_certificate[0].certificate_arn : var.acm_certificate_arn
 
+  # SPA routing is the default; any other viewer-request option replaces it.
+  create_spa_function = !var.enable_blue_green && var.viewer_request_function_arn == null && !var.create_index_html_function
+
   viewer_request_function_arn = (
     var.enable_blue_green ? aws_cloudfront_function.blue_green[0].arn :
     var.viewer_request_function_arn != null ? var.viewer_request_function_arn :
     var.create_index_html_function ? aws_cloudfront_function.index_html[0].arn :
-    null
+    aws_cloudfront_function.spa[0].arn
   )
   viewer_request_functions = local.viewer_request_function_arn != null ? ["assoc"] : []
 }
@@ -43,16 +46,15 @@ resource "aws_cloudfront_distribution" "this" {
   comment             = "Managed by Terraform"
   default_root_object = var.enable_blue_green ? null : "${var.path_prefix}index.html"
 
-  custom_error_response {
-    error_code         = 403
-    response_code      = 200
-    response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
-  }
-
-  custom_error_response {
-    error_code         = 404
-    response_code      = 200
-    response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
+  # Opt-in soft-404 fallback. Error responses apply to every origin, including
+  # additional_origins, so an API's own 403/404s would become index.html.
+  dynamic "custom_error_response" {
+    for_each = var.spa_error_responses ? [403, 404] : []
+    content {
+      error_code         = custom_error_response.value
+      response_code      = 200
+      response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
+    }
   }
 
   logging_config {
@@ -184,6 +186,28 @@ function handler(event) {
     return request;
 }
 EOF
+}
+
+# Default SPA routing, on the S3 behavior only (additional_origins are
+# untouched): a path whose last segment has no file extension is a
+# client-side route, so serve the app's index.html.
+resource "aws_cloudfront_function" "spa" {
+  count = local.create_spa_function ? 1 : 0
+
+  name    = "${local.id}-spa"
+  runtime = "cloudfront-js-2.0"
+  comment = "Serves ${var.path_prefix}index.html for extensionless paths (client-side routes)"
+  publish = true
+  code    = <<-EOF
+function handler(event) {
+    var request = event.request;
+    var lastSegment = request.uri.substring(request.uri.lastIndexOf('/') + 1);
+    if (lastSegment.indexOf('.') === -1) {
+        request.uri = '/${var.path_prefix}index.html';
+    }
+    return request;
+}
+  EOF
 }
 
 resource "aws_cloudfront_key_value_store" "active_version" {
