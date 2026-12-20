@@ -43,16 +43,15 @@ resource "aws_cloudfront_distribution" "this" {
   comment             = "Managed by Terraform"
   default_root_object = var.enable_blue_green ? null : "${var.path_prefix}index.html"
 
-  custom_error_response {
-    error_code         = 403
-    response_code      = 200
-    response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
-  }
-
-  custom_error_response {
-    error_code         = 404
-    response_code      = 200
-    response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
+  # SPA fallback. Note: error responses apply to every origin, including
+  # additional_origins (e.g. an API's own 403/404s become index.html).
+  dynamic "custom_error_response" {
+    for_each = var.spa_error_responses ? [403, 404] : []
+    content {
+      error_code         = custom_error_response.value
+      response_code      = 200
+      response_page_path = var.enable_blue_green ? "/index.html" : "/${var.path_prefix}index.html"
+    }
   }
 
   logging_config {

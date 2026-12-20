@@ -54,6 +54,12 @@ variable "viewer_request_function_arn" {
   description = "ARN of an externally-defined CloudFront Function to associate with viewer-request on the default cache behavior. Takes precedence over create_index_html_function."
 }
 
+variable "spa_error_responses" {
+  type        = bool
+  default     = true
+  description = "Serve index.html (200) for 403/404 responses. These apply to the whole distribution, API origins included; set false and do SPA routing in a viewer_request_function_arn instead when an API's status codes must pass through."
+}
+
 variable "enable_blue_green" {
   type        = bool
   default     = false
