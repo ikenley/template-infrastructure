@@ -123,16 +123,6 @@ resource "aws_codebuild_project" "codebuild_main" {
       name  = "AWS_ACCOUNT_ID"
       value = local.account_id
     }
-    environment_variable {
-      name  = "DOCKER_USERNAME"
-      value = "/docker/username"
-      type  = "PARAMETER_STORE"
-    }
-    environment_variable {
-      name  = "DOCKER_PASSWORD"
-      value = "/docker/password"
-      type  = "PARAMETER_STORE"
-    }
 
     environment_variable {
       name  = "API_REPOSITORY_URL"
@@ -298,12 +288,6 @@ resource "aws_iam_role_policy" "codebuild_main" {
           aws_lambda_function.expire.arn,
           aws_lambda_function.sfn_shim.arn,
         ]
-      },
-      {
-        Sid      = "DockerHubCredentials"
-        Effect   = "Allow"
-        Action   = ["ssm:GetParameters"]
-        Resource = ["arn:aws:ssm:${local.region}:${local.account_id}:parameter/docker/*"]
       },
       {
         Sid    = "SiteBucket"

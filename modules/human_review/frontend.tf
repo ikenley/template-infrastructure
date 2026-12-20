@@ -21,26 +21,6 @@ module "acm_certificate" {
   tags = local.tags
 }
 
-# SPA routing on the S3 behavior only. The distribution-wide 403/404 ->
-# index.html error responses are turned off, because they would also rewrite
-# the API's own 403s and 404s into 200 HTML.
-resource "aws_cloudfront_function" "spa" {
-  name    = "${local.id}-spa"
-  runtime = "cloudfront-js-2.0"
-  comment = "Serves index.html for extensionless paths (client-side routes)"
-  publish = true
-  code    = <<-EOF
-function handler(event) {
-    var request = event.request;
-    var lastSegment = request.uri.substring(request.uri.lastIndexOf('/') + 1);
-    if (lastSegment.indexOf('.') === -1) {
-        request.uri = '/index.html';
-    }
-    return request;
-}
-  EOF
-}
-
 module "frontend" {
   source = "../static_s3_website"
 
@@ -55,9 +35,6 @@ module "frontend" {
   acm_certificate_arn    = module.acm_certificate.certificate_arn
 
   logs_bucket_name = data.aws_ssm_parameter.logs_s3_bucket_name.value
-
-  spa_error_responses         = false
-  viewer_request_function_arn = aws_cloudfront_function.spa.arn
 
   additional_origins = {
     "api-gateway" = {

@@ -49,6 +49,6 @@ Then confirm the SNS subscription email.
 
 ## Notes
 
-- `static_s3_website` is used with `spa_error_responses = false` and a viewer-request function for SPA routing. Its default 403/404 → `index.html` error responses apply to every origin, so they'd turn the API's 403s and 404s into `200` HTML.
+- SPA routing comes from `static_s3_website`'s default viewer-request function, on the S3 behavior only. Its distribution-wide 403/404 → `index.html` error responses (`spa_error_responses`) stay off: they'd turn the API's 403s and 404s into `200` HTML.
 - Only the API Lambda is in the VPC (the `api_lambda` module requires it). The expire and shim Lambdas only call AWS APIs, so they run outside it.
 - State machines that use the shim need `lambda:InvokeFunction` on it; that permission belongs to each state machine's role.

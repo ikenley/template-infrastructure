@@ -56,8 +56,8 @@ variable "viewer_request_function_arn" {
 
 variable "spa_error_responses" {
   type        = bool
-  default     = true
-  description = "Serve index.html (200) for 403/404 responses. These apply to the whole distribution, API origins included; set false and do SPA routing in a viewer_request_function_arn instead when an API's status codes must pass through."
+  default     = false
+  description = "Also serve index.html (200) for every 403/404. Off by default: CloudFront error responses apply to the whole distribution, so they'd rewrite additional_origins' (APIs') own 403s and 404s into HTML. SPA routing is done by a viewer-request function on the S3 behavior instead. Only enable for a site without API origins that wants a soft-404 fallback."
 }
 
 variable "enable_blue_green" {

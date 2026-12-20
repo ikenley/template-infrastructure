@@ -17,6 +17,8 @@ module "static_s3_website" {
   path_prefix = ""
 
   create_index_html_function = true
+  # Multi-page site with no API origin: keep the soft-404 fallback to index.html
+  spa_error_responses = true
 
   create_acm_certificate = true
 
