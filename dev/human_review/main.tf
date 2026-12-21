@@ -53,6 +53,8 @@ module "human_review" {
   allowed_human_emails       = ["ikenley6@gmail.com"]
 
   alarm_emails = ["ikenley6@gmail.com"]
+
+  create_smoke_test = true
 }
 
 output "api_url" {
@@ -65,4 +67,8 @@ output "sfn_shim_function_arn" {
 
 output "ecr_repository_urls" {
   value = module.human_review.ecr_repository_urls
+}
+
+output "smoke_test_state_machine_arn" {
+  value = module.human_review.smoke_test_state_machine_arn
 }
