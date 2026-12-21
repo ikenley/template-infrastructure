@@ -63,3 +63,15 @@ variable "bootstrap_image_tag" {
   description = "Tag Lambdas are created with. Push it to both ECR repos before the first full apply (see README); CodeBuild deploys real images after that."
   default     = "bootstrap"
 }
+
+# Smoke test
+variable "create_smoke_test" {
+  description = "Create a state machine that requests a review through the sfn-shim (see smoke_test.tf). For dev."
+  type        = bool
+  default     = false
+}
+variable "smoke_test_notify" {
+  description = "Who the smoke test emails. Defaults to allowed_human_emails; must be a subset of it."
+  type        = list(string)
+  default     = []
+}
