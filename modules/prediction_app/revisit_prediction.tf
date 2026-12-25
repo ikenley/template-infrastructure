@@ -3,20 +3,20 @@
 # ------------------------------------------------------------------------------
 
 locals {
-  revisit_prediction_id            = "${local.id}-revisit-prediction"
-  revisit_prediction_output_prefix = "/${var.namespace}/${var.env}/revisit-prediction"
-  pg_connection_parm_name          = "${local.output_prefix}/revisit_prediction/pg_connection"
+  revisit_prediction_id = "${local.id}-revisit-prediction"
 }
 
 # ------------------------------------------------------------------------------
-# Revisit Prediction Lambda Function
+# Revisit Prediction Lambda Function: emails the reminder for one prediction.
+# Invoked by a one-time EventBridge Scheduler schedule. It never queries Aurora,
+# so that the cluster can stay paused, and doesn't need to be in the VPC.
 # ------------------------------------------------------------------------------
 
 module "revisit_prediction_lambda" {
   source = "terraform-aws-modules/lambda/aws"
 
   function_name = local.revisit_prediction_id
-  description   = "Check for Predictions that have a revisit_on date"
+  description   = "Sends the reminder email for a Prediction on its revisit_on date"
   handler       = "index.handler"
   runtime       = "nodejs22.x"
   publish       = true
@@ -24,36 +24,22 @@ module "revisit_prediction_lambda" {
 
   source_path = "${path.module}/revisit_prediction/src"
 
-  vpc_subnet_ids         = var.private_subnets # var.public_subnets #
-  vpc_security_group_ids = [aws_security_group.revisit_prediction.id]
-  attach_network_policy  = true
+  # The function used to be in the VPC. Lambda needs these permissions to delete
+  # its old network interfaces, so only remove this once they are gone.
+  attach_network_policy = true
+
+  create_async_event_config = true
+  attach_async_event_policy = true
+  maximum_retry_attempts    = 2
+  destination_on_failure    = aws_sqs_queue.revisit_prediction_dlq.arn
 
   environment_variables = {
-    Serverless               = "Terraform"
-    PG_CONNECTION_PARAM_NAME = local.pg_connection_parm_name
-    SES_EMAIL_ADDRESS        = var.ses_email_address
-    USER_TABLE_NAME          = data.aws_ssm_parameter.user_table_name.value
+    Serverless        = "Terraform"
+    SES_EMAIL_ADDRESS = var.ses_email_address
+    USER_TABLE_NAME   = data.aws_ssm_parameter.user_table_name.value
   }
 
   tags = local.tags
-}
-
-resource "aws_security_group" "revisit_prediction" {
-  name        = local.revisit_prediction_id
-  description = "${local.revisit_prediction_id} sg"
-  vpc_id      = var.vpc_id
-
-  egress {
-    from_port        = 0
-    to_port          = 0
-    protocol         = "-1"
-    cidr_blocks      = ["0.0.0.0/0"]
-    ipv6_cidr_blocks = ["::/0"]
-  }
-
-  tags = merge(local.tags, {
-    Name = local.revisit_prediction_id
-  })
 }
 
 resource "aws_iam_policy" "revisit_prediction" {
@@ -69,30 +55,9 @@ resource "aws_iam_policy" "revisit_prediction" {
         "Resource" : var.ses_email_arn
       },
       {
-        "Sid" : "SSMDescribeParameters",
-        "Effect" : "Allow",
-        "Action" : [
-          "ssm:DescribeParameters"
-        ],
-        "Resource" : "*"
-      },
-      {
-        "Sid" : "SSMGetParameters",
-        "Effect" : "Allow",
-        "Action" : [
-          "ssm:GetParameter",
-          "ssm:GetParameters",
-          "ssm:GetParameterHistory",
-          "ssm:GetParametersByPath",
-        ],
-        "Resource" : [
-          "arn:aws:ssm:*:*:parameter${local.pg_connection_parm_name}"
-        ]
-      },
-      {
         "Sid" : "DynamoDB",
         "Effect" : "Allow",
-        "Action" : ["dynamodb:BatchGetItem"],
+        "Action" : ["dynamodb:GetItem"],
         "Resource" : "arn:aws:dynamodb:*:*:table/${data.aws_ssm_parameter.user_table_name.value}"
       }
     ]
@@ -106,38 +71,68 @@ resource "aws_iam_role_policy_attachment" "revisit_prediction" {
   policy_arn = aws_iam_policy.revisit_prediction.arn
 }
 
-module "revisit_prediction_eventbridge" {
-  source  = "terraform-aws-modules/eventbridge/aws"
-  version = "1.4.0"
+#------------------------------------------------------------------------------
+# EventBridge Scheduler: the group the API creates schedules in, and the role
+# schedules run as. The API creates one self-deleting schedule per prediction.
+#------------------------------------------------------------------------------
 
-  #bus_name = "${var.namespace}-bus"
-  create_bus = false
+resource "aws_scheduler_schedule_group" "revisit_prediction" {
+  name = local.revisit_prediction_id
 
-  rules = {
-    predictions = {
-      name                = local.revisit_prediction_id
-      description         = "Check predictions once daily"
-      schedule_expression = "cron(0 10 ? * * *)"
-      enabled             = true
-    }
-  }
-
-  targets = {
-    predictions = [
-      {
-        name = local.revisit_prediction_id
-        arn  = module.revisit_prediction_lambda.lambda_function_arn
-      }
-    ]
-  }
-
-  tags = var.tags
+  tags = local.tags
 }
 
-resource "aws_lambda_permission" "allow_revisit_prediction_eventbridge" {
-  statement_id  = "AllowExecutionFromCloudWatch"
-  action        = "lambda:InvokeFunction"
-  function_name = module.revisit_prediction_lambda.lambda_function_name
-  principal     = "events.amazonaws.com"
-  source_arn    = module.revisit_prediction_eventbridge.eventbridge_rule_arns["predictions"]
+resource "aws_iam_role" "revisit_prediction_scheduler" {
+  name = "${local.revisit_prediction_id}-scheduler"
+
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = local.account_id }
+        ArnLike      = { "aws:SourceArn" = aws_scheduler_schedule_group.revisit_prediction.arn }
+      }
+    }]
+  })
+
+  tags = local.tags
+}
+
+resource "aws_iam_role_policy" "revisit_prediction_scheduler" {
+  name = "${local.revisit_prediction_id}-scheduler"
+  role = aws_iam_role.revisit_prediction_scheduler.id
+
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid      = "InvokeRevisitPrediction"
+        Effect   = "Allow"
+        Action   = ["lambda:InvokeFunction"]
+        Resource = [module.revisit_prediction_lambda.lambda_function_arn]
+      },
+      {
+        Sid      = "DeadLetter"
+        Effect   = "Allow"
+        Action   = ["sqs:SendMessage"]
+        Resource = [aws_sqs_queue.revisit_prediction_dlq.arn]
+      },
+    ]
+  })
+}
+
+# Reminders that were never sent. Scheduler writes here if it can't invoke the
+# Lambda, and the Lambda's failure destination does if every attempt throws.
+resource "aws_sqs_queue" "revisit_prediction_dlq" {
+  name = "${local.revisit_prediction_id}-dlq"
+
+  sqs_managed_sse_enabled = true
+
+  # 14 days, the SQS maximum
+  message_retention_seconds = 1209600
+
+  tags = local.tags
 }
