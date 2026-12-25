@@ -30,6 +30,11 @@ module "api_lambda" {
     CONNECTION_STRING_SSM_PARAM_NAME = aws_ssm_parameter.prediction_app_user__connection_string.name
     COGNITO_USER_POOL_ID             = var.auth_cognito_users_pool_id
     COGNITO_CLIENT_ID                = var.auth_client_id
+
+    SCHEDULER_GROUP_NAME = aws_scheduler_schedule_group.revisit_prediction.name
+    SCHEDULER_TARGET_ARN = module.revisit_prediction_lambda.lambda_function_arn
+    SCHEDULER_ROLE_ARN   = aws_iam_role.revisit_prediction_scheduler.arn
+    SCHEDULER_DLQ_ARN    = aws_sqs_queue.revisit_prediction_dlq.arn
   }
 
   tags = var.tags
@@ -62,6 +67,27 @@ resource "aws_iam_policy" "api_lambda" {
           aws_ssm_parameter.prediction_app_user__connection_string.arn,
           "arn:aws:ssm:*:${local.account_id}:parameter/prediction-app/app"
         ]
+      },
+      {
+        "Sid" : "ManageReminderSchedules",
+        "Effect" : "Allow",
+        "Action" : [
+          "scheduler:CreateSchedule",
+          "scheduler:UpdateSchedule",
+          "scheduler:DeleteSchedule"
+        ],
+        "Resource" : [
+          "arn:aws:scheduler:${local.region}:${local.account_id}:schedule/${aws_scheduler_schedule_group.revisit_prediction.name}/*"
+        ]
+      },
+      {
+        "Sid" : "PassSchedulerRole",
+        "Effect" : "Allow",
+        "Action" : ["iam:PassRole"],
+        "Resource" : [aws_iam_role.revisit_prediction_scheduler.arn],
+        "Condition" : {
+          "StringEquals" : { "iam:PassedToService" : "scheduler.amazonaws.com" }
+        }
       }
     ]
   })

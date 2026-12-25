@@ -1,36 +1,9 @@
-resource "aws_ssm_parameter" "revisit_prediction__pg_connection" {
-  name      = local.pg_connection_parm_name
-  type      = "SecureString"
-  overwrite = true
-  value = jsonencode({
-    "host" : "${local.pghost}",
-    "port" : "${local.pgport}",
-    "user" : "revisit_prediction_user",
-    "password" : "${random_password.revisit_prediction_user.result}",
-    "database" : "${local.pgdatabase}",
-    "ssl" : { "rejectUnauthorized" : false }
-  })
-}
-
+# Only used by the database migrations, which create the user
 resource "aws_ssm_parameter" "revisit_prediction__pgpassword" {
   name      = "${local.output_prefix}/revisit_prediction/pgpassword"
   type      = "SecureString"
   overwrite = true
   value     = random_password.revisit_prediction_user.result
-}
-
-# Used only for local dev
-resource "aws_ssm_parameter" "revisit_prediction_local__pg_connection" {
-  name  = "${local.output_prefix}/revisit_prediction_local/pg_connection"
-  type  = "SecureString"
-  value = "SET_FOR_LOCAL_ENV"
-
-  overwrite = false
-
-  # populate this via data sources
-  lifecycle {
-    ignore_changes = [value]
-  }
 }
 
 resource "aws_ssm_parameter" "flyway_admin__pguser" {
