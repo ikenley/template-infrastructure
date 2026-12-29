@@ -173,6 +173,10 @@ variable "github_org" {
   description = "Github org used to configure OIDC provider"
 }
 
+variable "github_account_id" {
+  description = "Github account ID used to configure OIDC provider. id field from https://api.github.com/users/<org_name>"
+}
+
 # Aurora Serverless v2
 
 variable "aurora_snapshot_identifier" {
